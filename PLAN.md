@@ -14,6 +14,7 @@ v1 installed five agents, a plan-implement-review pipeline script and `/fleet` t
 - **The session agent runs every check itself.** A subagent's report is not proof.
 - **Review ends in triage.** Each finding is sorted into fix, leave or reject, so review does not loop.
 - **Loops have exits.** A fix loop stops after 3 rounds, or after 2 rounds in a row with no progress.
+- **One session per worktree.** Each change gets a fresh worktree from the remote default branch. Nobody edits the main checkout. See "Worktrees" below.
 
 v2 removes the pipeline script, the fleet templates, the `test-writer` agent and the optional dynamic workflow. Task T5 removes v1 files if they are installed.
 
@@ -48,12 +49,37 @@ Out of scope: CI integration, application code, org or enterprise policy, BYOK m
 6. **Do not edit this plan file.** Only the session agent ticks the progress table, after a task's check passes. The session agent is the one the human talks to.
 7. **Never claim a check passed without running it.** Paste the command and its output into your final report.
 
+## Worktrees
+
+Copilot CLI creates worktrees itself (`copilot -w`, `/worktree new`, `/fork worktree`, `/move`). Three of its defaults cause trouble:
+
+- **The base is your current HEAD.** A worktree made while HEAD sits on another branch carries that branch's commits. Its pull request then shows work that is not its own.
+- **The folder is `<repo>.worktrees/`** beside or inside the clone, so worktrees mix with clones and are easy to forget.
+- **Nothing removes a worktree.** The folder and the branch stay until Git removes them.
+
+The human fixes the first two once, in `~/.copilot/settings.json`. Edit the file directly; it accepts comments.
+
+```jsonc
+{
+  // Start every new worktree from origin's default branch, not HEAD.
+  "worktreeBaseRef": "defaultBranch",
+  // Keep every worktree under one folder, outside every clone.
+  "worktreePathTemplate": "~/worktrees/{repo}/{branchSlug}"
+}
+```
+
+`/fork worktree` ignores `worktreeBaseRef` and always branches from HEAD, so do not use it to start a change. Use `copilot -w <branch>` or `/worktree new`. The rules in T1a cover the rest. T4 checks 10 and 11 prove both settings.
+
+What a worktree does not isolate: saved tool approvals and folder trust are shared with the main checkout. So are ports, databases and any browser profile. Two sessions that start the same dev server or browser profile still collide.
+
 ## How a human starts it
 
-Save this file as `docs/orchestration/PLAN.md` on a new branch, then run the phases in order. Each line is one prompt.
+Save this file as `docs/orchestration/PLAN.md` on a new branch, then run the phases in order. Each line is one prompt. Make the settings change in "Worktrees" first.
 
 ```text
-git switch -c copilot-orchestration
+git fetch origin
+git worktree add -b copilot-orchestration ~/worktrees/<repo>/copilot-orchestration origin/main
+cd ~/worktrees/<repo>/copilot-orchestration
 copilot --version            # must be >= 1.0.117; run /update if not
 copilot --max-ai-credits 300
 > Execute task T0 of docs/orchestration/PLAN.md. Follow the plan's rules exactly.
@@ -78,7 +104,7 @@ v1 ran T1 as a five-way `/fleet`. v2 does not. The agent files are short, so the
 - **Depends on:** nothing
 - **Agent:** default session agent
 - **Steps:**
-  1. Find the build, test, lint and typecheck commands. Look in `package.json` scripts, `Makefile`, `pyproject.toml`, `justfile`, CI workflow files under `.github/workflows/`. Run each one once and record whether it passes on the current tree.
+  1. Find the install, build, test, lint and typecheck commands. A new worktree runs the install command first. Look in `package.json` scripts, `Makefile`, `pyproject.toml`, `justfile`, CI workflow files under `.github/workflows/`. Run each one once and record whether it passes on the current tree.
   2. Record the top-level directory map, two levels deep, with one line per directory saying what lives there.
   3. List existing instruction files: `.github/copilot-instructions.md`, `AGENTS.md`, `CLAUDE.md`, `.github/instructions/*.instructions.md`. Do not modify them.
   4. List existing `.github/agents/` and `.github/skills/` entries. Mark any whose name collides with a name in "What gets built". Mark the v1 kit files if present: `implementer.agent.md`, `test-writer.agent.md`, `scripts/copilot-pipeline.sh`, `docs/orchestration/FLEET-TEMPLATES.md`, `.github/extensions/review-fanout/`.
@@ -142,6 +168,26 @@ Scouts read; you read only the files you will edit.
 - Never two subagents writing files at the same time. Writers run one after
   another. Parallel writing needs separate sessions in separate worktrees
   (/worktree new), started by the human.
+
+## Worktrees
+- One session per worktree, one branch per worktree. Two sessions in one
+  checkout share one HEAD and one index, and overwrite each other.
+- Never edit or commit in the main checkout. It stays on the default branch,
+  clean, so the human can review and new worktrees have a clean source.
+- Start each change in a new worktree from an up-to-date default branch:
+    git fetch origin
+    git worktree add -b <type>/<slug> ~/worktrees/<repo>/<slug> origin/main
+  Never cut a branch from HEAD. HEAD may be another session's branch.
+- If `git worktree list` shows the branch already checked out, work in that
+  worktree. Do not create a second one.
+- A new worktree has no dependencies, build output or .env. Run the install
+  command from REPO-FACTS.md. Never copy secrets between worktrees.
+- Stop what you start before you leave a worktree: dev servers, watchers,
+  browsers. A browser left open may stay signed in.
+- Remove a worktree with `git worktree remove <path>`, then
+  `git branch -d <branch>`. Never pass --force to either. If Git refuses,
+  there is uncommitted or unmerged work: tell the human, do not discard it.
+- Run `git worktree prune` after a folder was deleted by hand.
 - One subagent for one question. Split only when the parts are independent:
   separate directories, separate questions.
 - No reviewer by reflex. Review a large change, a risky one, or one you
@@ -331,7 +377,10 @@ Read docs/orchestration/RULES.md first. Do each stage yourself.
 
 1. Clarify. Write the ask in one sentence and a done-when line. If two
    readings would give different code, pick the likelier one and say which.
-2. Branch. `git switch -c <type>/<slug>` from an up-to-date default branch.
+2. Worktree. Follow the Worktrees section of RULES.md: a new worktree on
+   `<type>/<slug>` from origin's default branch, then install dependencies.
+   Skip this step only if the session already runs in a worktree on a branch
+   made for this change.
 3. Map. If you would read more than about 8 files, run /recon first.
 4. Code. Make the smallest complete change. Check whether the code base,
    the standard library or an installed dependency already does it. New
@@ -343,8 +392,9 @@ Read docs/orchestration/RULES.md first. Do each stage yourself.
    callers, not only the diff, and list P0/P1/P2 findings. Fix every P0 and P1,
    then rerun the checks.
 7. Commit with Why, Rule, Verified and Rejected lines (see RULES.md).
-8. Report in four lines or fewer: the branch, what changed, the check
-   results, and anything skipped. Do not push unless asked.
+8. Report in four lines or fewer: the branch and worktree path, what
+   changed, the check results, and anything skipped. Do not push unless
+   asked. Leave the worktree in place until the branch is merged.
 ```
 
 `.github/skills/build-feature/SKILL.md`:
@@ -358,7 +408,8 @@ allowed-tools: GRANTS
 ---
 Read docs/orchestration/RULES.md first.
 
-1. Branch: `git switch -c feat/<slug>`.
+1. Worktree. Follow the Worktrees section of RULES.md: a new worktree on
+   `feat/<slug>` from origin's default branch, then install dependencies.
 2. Map. Under about 10 files you know: read them. Otherwise run /recon.
    If the approach is open, run /weigh-options. You decide the design.
 3. Plan. Write .copilot-runs/<slug>/plan.md. For each slice: the files it
@@ -482,7 +533,9 @@ Read docs/orchestration/RULES.md first. Delegate the planning, never the typing.
   7. **Fleet routing (record only).** Run `/fleet Use the scout agent for every track. Track 1: list the files in DIR_A. Track 2: list the files in DIR_B.` Record the agent name each track ran under in `/tasks`. Nothing in v2 depends on it; this documents issue #2261 on this CLI version.
   8. **Recon smoke test.** The result of T3.
   9. **Cost.** Run `copilot --usage-output-file .copilot-runs/usage-recon.json` and repeat T3. Record the credits per agent name. Usage is grouped by agent name, with an `invocationCount`.
-- **Done when:** `VERIFICATION.md` has nine rows with observed results. A fail is acceptable when it is recorded with output.
+  10. **Worktree base.** This check moves HEAD on purpose, so run it only when no other session uses this repository. In the main checkout, run `git switch -c probe-base` and make one empty commit (`git commit --allow-empty -m probe`). Then run `/worktree new` and, in the new session, `git log -1 --format=%s`. Pass if it is not `probe`, which means the base was origin's default branch, not HEAD. Record the branch name Copilot gave the new worktree. Clean up: `git worktree remove` the new worktree, switch the main checkout back to the default branch, then `git branch -D probe-base <that branch>`. These are probe branches this check created; nothing else may be deleted with `-D`.
+  11. **Worktree location and refusal.** Record the path of the worktree check 10 created. Pass if it is under `~/worktrees/<repo>/`. Then make a worktree with `git worktree add`, create an untracked file in it, and run `git worktree remove` without `--force`. Pass if Git refuses. Remove the file, then the worktree.
+- **Done when:** `VERIFICATION.md` has eleven rows with observed results. A fail is acceptable when it is recorded with output.
 
 ## Phase 4: migration from v1
 
@@ -504,6 +557,7 @@ Read docs/orchestration/RULES.md first. Delegate the planning, never the typing.
   - How to run each one, with the exact commands from this repo.
   - Known limits from `VERIFICATION.md`. Give the model-lock spelling that worked and whether the tool restriction held. Say whether fleet honoured custom agents. Give the concurrency cap and the credit cost of one recon.
   - Safety: no `--yolo`. Set `--max-ai-credits`. Run at most 3 subagents at once, and one writer at a time. Turn on the local sandbox when agents read untrusted content.
+  - Worktrees: the two settings, the start and remove commands from `RULES.md`, and a weekly `git worktree list` in each repo. Say whether checks 10 and 11 passed.
   - A line for `.github/copilot-instructions.md`: "Before delegating to a subagent, read docs/orchestration/RULES.md." Then every session knows the rules exist. Do not add it yourself.
 - **Final report to the human:** list every task as done, failed or skipped, and link `VERIFICATION.md`. List every recorded failure with its output. Give the branch name. Do not push or open a PR unless asked.
 - **Done when:** README exists, every command in it appears in `REPO-FACTS.md` or in this plan, and the final report is posted.
@@ -530,4 +584,5 @@ Read docs/orchestration/RULES.md first. Delegate the planning, never the typing.
 - **Explicit tool exposure (v1.0.117).** The changelog names it but shows no syntax. This plan uses the documented `strict-tools-list` instead.
 - **`allowed-tools` in skills.** A tool missing from `allowed-tools` can still run without a prompt if an existing approval allows it. T4 check 5 tests the session grant, not the skill field.
 - **Fleet routing to custom agents.** Issue #2261 is open as of 2026-11-30. v2 does not use `/fleet`; T4 check 7 records it.
+- **Worktree settings.** `worktreeBaseRef` and `worktreePathTemplate` come from the config reference. Older builds may ignore them, or read `config.json`. If T4 check 10 or 11 fails, use the `git worktree add` command in `RULES.md` instead of `/worktree new`. `--worktree` cannot be combined with `--resume` or `--continue`. To resume, `cd` into the worktree and run `copilot --continue`.
 - **`subagents.maxConcurrency`.** Ignored on plans without usage-based billing. The limit of 3 in `RULES.md` is an instruction to the agent, not a setting.

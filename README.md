@@ -19,6 +19,7 @@ v2 ports what we learned running the same pattern with Claude Code and pi:
 - **One writer at a time.** Scouts and reviewers run in parallel; writers never do.
 - **The session agent runs every check itself.** A subagent's report is not proof.
 - **Review ends in triage:** fix, leave or reject. Fix loops stop after 3 rounds.
+- **One session per worktree.** Each change starts in a fresh worktree from `origin/main`, under one folder. Two Copilot settings stop worktrees from branching off HEAD. A verification check proves it.
 - **No dependence on `/fleet`**, which can ignore custom agents ([copilot-cli #2261](https://github.com/github/copilot-cli/issues/2261)).
 
 v2 drops v1's pipeline script, fleet templates, `implementer` and `test-writer` agents and the dynamic workflow. Task T5 removes them, with your approval, if they are installed.
